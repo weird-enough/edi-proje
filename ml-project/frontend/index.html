@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ML Predictive Model Dashboard</title>
+    <style>
+        * { margin:0; padding:0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); min-height:100vh; padding:20px; }
+        .container { max-width:1100px; margin:0 auto; background: rgba(255,255,255,0.98); border-radius:12px; overflow:hidden; }
+        .header { background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); color:white; padding:20px; text-align:center; }
+        .header h1 { font-size:1.8rem; }
+        .content { padding:20px; }
+        .section { margin-bottom:20px; background:white; padding:18px; border-radius:10px; box-shadow: 0 6px 18px rgba(0,0,0,0.08); }
+        .upload-area { border:2px dashed #667eea; border-radius:10px; padding:30px; text-align:center; cursor:pointer; background:#f8f9ff; }
+        .hidden { display:none; }
+        .btn { background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); color:white; padding:10px 16px; border:none; border-radius:8px; cursor:pointer; }
+        .viz-card img{ width:100%; border-radius:8px; }
+        table{ width:100%; border-collapse:collapse; }
+        th{ background:#667eea; color:white; padding:8px; text-align:left;}
+        td{ padding:8px; border-bottom:1px solid #eee; }
+        .metric{ display:flex; justify-content:space-between; padding:8px; background:#f8f9ff; border-radius:8px; margin-bottom:8px; }
+        .prediction-result{ background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); color:white; padding:18px; border-radius:10px; text-align:center;}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 ML Predictive Model Dashboard</h1>
+            <p>Upload dataset, visualize, train and predict</p>
+        </div>
+
+        <div class="content">
+            <div class="section">
+                <h2>Upload CSV</h2>
+                <div class="upload-area" onclick="document.getElementById('fileInput').click()">
+                    <p style="font-size:2rem;">📁 Click to upload CSV</p>
+                    <input type="file" id="fileInput" accept=".csv" style="display:none" onchange="uploadFile()">
+                </div>
+                <div id="uploadMessage"></div>
+            </div>
+
+            <div class="section hidden" id="datasetInfo">
+                <h2>Dataset Overview</h2>
+                <div id="statsGrid" style="display:flex; gap:12px; margin-bottom:12px;"></div>
+                <div id="dataPreview"></div>
+            </div>
+
+            <div class="section hidden" id="visualizationsSection">
+                <h2>Data Visualizations</h2>
+                <div style="margin-bottom:10px;">
+                    <label for="vizTarget">Target (optional for target-specific plots):</label>
+                    <select id="vizTarget"></select>
+                    <button class="btn" onclick="generateVisualizations()">Generate Visualizations</button>
+                </div>
+                <div id="visualizationsContainer"></div>
+            </div>
+
+            <div class="section hidden" id="trainingSection">
+                <h2>Train Model</h2>
+                <div style="display:flex; gap:12px; align-items:center; margin-bottom:10px;">
+                    <div>
+                        <label for="targetSelect">Target Column:</label>
+                        <select id="targetSelect"></select>
+                    </div>
+                    <div>
+                        <label for="modelSelect">Model:</label>
+                        <select id="modelSelect">
+                            <option value="random_forest">Random Forest</option>
+                            <option value="logistic_regression">Logistic/Linear Regression</option>
+                        </select>
+                    </div>
+                    <div>
+                        <button class="btn" onclick="trainModel()">Train</button>
+                    </div>
+                </div>
+                <div id="trainingResults"></div>
+            </div>
+
+            <div class="section hidden" id="predictionSection">
+                <h2>Make Prediction</h2>
+                <div id="predictionForm"></div>
+                <button class="btn" onclick="makePrediction()">Predict</button>
+                <div id="predictionResult"></div>
+            </div>
+        </div>
+    </div>
+
+<script>
+const API_URL = 'http://localhost:5000';
+let currentDataset = null;
+let currentColumns = [];
+let targetColumn = null;
+
+async function uploadFile() {
+    const fileInput = document.getElementById('fileInput');
+    const file = fileInput.files[0];
+    if (!file) return;
+    const formData = new FormData();
+    formData.append('file', file);
+    document.getElementById('uploadMessage').innerHTML = 'Uploading...';
+    try {
+        const res = await fetch(`${API_URL}/upload`, { method: 'POST', body: formData });
+        const result = await res.json();
+        if (result.status === 'success') {
+            currentDataset = result.data;
+            currentColumns = result.data.columns;
+            document.getElementById('uploadMessage').innerHTML = '<div style="color:green;">Upload successful</div>';
+            displayDatasetInfo(result.data);
+            document.getElementById('datasetInfo').classList.remove('hidden');
+            document.getElementById('visualizationsSection').classList.remove('hidden');
+            document.getElementById('trainingSection').classList.remove('hidden');
+            populateTargetSelects();
+        } else {
+            document.getElementById('uploadMessage').innerHTML = `<div style="color:red;">Error: ${result.message}</div>`;
+        }
+    } catch (err) {
+        document.getElementById('uploadMessage').innerHTML = `<div style="color:red;">Error: ${err.message}</div>`;
+    }
+}
+
+function displayDatasetInfo(data) {
+    const statsGrid = document.getElementById('statsGrid');
+    statsGrid.innerHTML = '';
+    const rows = data.shape[0];
+    const cols = data.shape[1];
+    const missing = Object.values(data.missing_values).reduce((a,b)=>a+b,0);
+    statsGrid.innerHTML = `
+        <div style="padding:10px; background:#667eea; color:white; border-radius:8px;">
+            <div style="font-size:1.4rem;">${rows}</div><div>Rows</div>
+        </div>
+        <div style="padding:10px; background:#764ba2; color:white; border-radius:8px;">
+            <div style="font-size:1.4rem;">${cols}</div><div>Columns</div>
+        </div>
+        <div style="padding:10px; background:#f6f8ff; color:#333; border-radius:8px;">
+            <div style="font-size:1.4rem;">${missing}</div><div>Missing</div>
+        </div>
+    `;
+    const preview = document.getElementById('dataPreview');
+    let table = '<h3>Data Preview (first 10 rows)</h3><table><tr>';
+    data.columns.forEach(c => table += `<th>${c}</th>`);
+    table += '</tr>';
+    data.head.forEach(row => {
+        table += '<tr>';
+        data.columns.forEach(c => table += `<td>${row[c]}</td>`);
+        table += '</tr>';
+    });
+    table += '</table>';
+    preview.innerHTML = table;
+}
+
+function populateTargetSelects() {
+    const sel = document.getElementById('targetSelect');
+    const vizSel = document.getElementById('vizTarget');
+    sel.innerHTML = '<option value="">--Select--</option>';
+    vizSel.innerHTML = '<option value="">--None--</option>';
+    currentColumns.forEach(c => {
+        sel.innerHTML += `<option value="${c}">${c}</option>`;
+        vizSel.innerHTML += `<option value="${c}">${c}</option>`;
+    });
+}
+
+async function generateVisualizations() {
+    const target = document.getElementById('vizTarget').value;
+    const container = document.getElementById('visualizationsContainer');
+    container.innerHTML = 'Generating...';
+    try {
+        const res = await fetch(`${API_URL}/visualizations`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ target })
+        });
+        const result = await res.json();
+        if (result.status === 'success') {
+            container.innerHTML = '<div style="display:grid; gap:12px;">';
+            const vdiv = document.getElementById('visualizationsContainer');
+            vdiv.innerHTML = '';
+            for (const [name, img] of Object.entries(result.visualizations)) {
+                const title = name.replace(/_/g,' ');
+                const card = document.createElement('div');
+                card.className = 'viz-card';
+                card.innerHTML = `<h3 style="color:#667eea;">${title}</h3><img src="${img}" alt="${title}"/>`;
+                vdiv.appendChild(card);
+            }
+        } else {
+            container.innerHTML = `<div style="color:red;">Error: ${result.message}</div>`;
+        }
+    } catch (err) {
+        container.innerHTML = `<div style="color:red;">Error: ${err.message}</div>`;
+    }
+}
+
+async function trainModel() {
+    const target = document.getElementById('targetSelect').value;
+    const modelType = document.getElementById('modelSelect').value;
+    const resultsDiv = document.getElementById('trainingResults');
+    resultsDiv.innerHTML = 'Training...';
+    try {
+        const res = await fetch(`${API_URL}/train`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ target, model_type: modelType })
+        });
+        const result = await res.json();
+        if (result.status === 'success') {
+            const r = result.results;
+            let html = '<div>';
+            if (r.problem_type === 'classification') {
+                html += `<div class="metric"><span>Accuracy:</span><span>${(r.accuracy*100).toFixed(2)}%</span></div>`;
+                html += `<div style="margin-top:10px;"><img src="${r.confusion_matrix_plot}" style="max-width:600px;"/></div>`;
+            } else {
+                html += `<div class="metric"><span>R² Score:</span><span>${r.r2_score.toFixed(4)}</span></div>`;
+                html += `<div class="metric"><span>RMSE:</span><span>${r.rmse.toFixed(4)}</span></div>`;
+                html += `<div style="margin-top:10px;"><img src="${r.prediction_plot}" style="max-width:600px;"/></div>`;
+            }
+            html += '</div>';
+            resultsDiv.innerHTML = html;
+            // show prediction section
+            document.getElementById('predictionSection').classList.remove('hidden');
+            createPredictionForm();
+        } else {
+            resultsDiv.innerHTML = `<div style="color:red;">Error: ${result.message}</div>`;
+        }
+    } catch (err) {
+        resultsDiv.innerHTML = `<div style="color:red;">Error: ${err.message}</div>`;
+    }
+}
+
+function createPredictionForm() {
+    const formDiv = document.getElementById('predictionForm');
+    const features = currentColumns.filter(c => c !== document.getElementById('targetSelect').value);
+    let html = '';
+    features.forEach(f => {
+        html += `<div style="margin-bottom:8px;"><label>${f}:</label><input style="margin-left:8px;" id="input_${f}" /></div>`;
+    });
+    formDiv.innerHTML = html;
+}
+
+async function makePrediction() {
+    const features = currentColumns.filter(c => c !== document.getElementById('targetSelect').value);
+    const input = {};
+    try {
+        features.forEach(f => {
+            const val = document.getElementById(`input_${f}`).value;
+            if (val === undefined || val === '') throw new Error('Please fill all inputs');
+            input[f] = isNaN(val) ? val : Number(val);
+        });
+    } catch (err) {
+        alert(err.message);
+        return;
+    }
+
+    const resultDiv = document.getElementById('predictionResult');
+    resultDiv.innerHTML = 'Predicting...';
+    try {
+        const res = await fetch(`${API_URL}/predict`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ input })
+        });
+        const result = await res.json();
+        if (result.status === 'success') {
+            resultDiv.innerHTML = `<div class="prediction-result"><h3>Prediction:</h3><div style="font-size:1.4rem;">${result.prediction}</div></div>`;
+        } else {
+            resultDiv.innerHTML = `<div style="color:red;">Error: ${result.message}</div>`;
+        }
+    } catch (err) {
+        resultDiv.innerHTML = `<div style="color:red;">Error: ${err.message}</div>`;
+    }
+}
+</script>
+</body>
+</html>
